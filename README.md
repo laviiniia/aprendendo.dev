@@ -29,7 +29,9 @@ Depois abra http://localhost:8080. Use **Chrome ou Edge** para ter transcrição
 
 - Filtro por área e nível, roleta que evita repetir os últimos 15 termos
 - Timer de pesquisa (5 a 15 min) com links de busca, anotações e conceitos-chave escondidos como spoiler
+- Escolha entre **falar** ou **digitar** a explicação (a última escolha fica lembrada)
 - Gravação com medidor de volume, detecção de pausas longas e transcrição ao vivo; transcrição editável antes do relatório
+- Modo digitar com timer próprio (3 a 10 min), que começa no primeiro caractere; o relatório troca as métricas de fala por palavras escritas
 - Relatório com palavras por minuto, palavras de preenchimento, termos técnicos detectados, conceitos cobertos e faltantes, nota de clareza estimada e sugestões
 - Exportação em Markdown e PDF (impressão do navegador), histórico local com evolução da nota
 - Botão “Copiar prompt para IA”, que monta o prompt de análise de imprecisões para colar na Claude (ponte até a V2)

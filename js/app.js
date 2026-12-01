@@ -19,7 +19,7 @@
     },
   };
 
-  const PADRAO = { pesquisaMin: 10, falaMin: 1, idioma: "pt-BR", nivel: "todos" };
+  const PADRAO = { pesquisaMin: 10, falaMin: 1, escritaMin: 5, modo: "falar", idioma: "pt-BR", nivel: "todos" };
   let cfg = { ...PADRAO, ...store.get("config", {}) };
 
   /* ---------- Utilidades ---------- */
@@ -76,7 +76,10 @@
   /* ---------- Navegação entre telas ---------- */
   let telaAtual = "home";
   function ir(tela) {
-    if (telaAtual === "gravacao" && tela !== "gravacao") encerrarGravacao(true);
+    if (telaAtual === "gravacao" && tela !== "gravacao") {
+      encerrarGravacao(true);
+      if (timerEscrita) timerEscrita.pausar();
+    }
     if (telaAtual === "pesquisa" && tela !== "pesquisa" && timerPesquisa) timerPesquisa.pausar();
     telaAtual = tela;
     $$(".screen").forEach((s) => (s.hidden = s.id !== tela));
@@ -272,8 +275,6 @@
     $("#live").textContent = "";
     $("#live-card").hidden = true;
     $("#pos-gravacao").hidden = true;
-    $("#btn-gerar").hidden = true;
-    $("#btn-digitar").hidden = false;
     $("#btn-gravar").hidden = false;
     $("#btn-gravar").textContent = "● Gravar";
     $("#btn-pausar").hidden = true;
@@ -288,13 +289,18 @@
     elTimerFala.textContent = fmtTempo(cfg.falaMin * 60000);
 
     if (!temGravacao) {
-      elStatus.textContent = "Este navegador não permite gravar áudio. Digite sua explicação abaixo.";
+      elStatus.textContent = "Este navegador não permite gravar áudio.";
       $("#btn-gravar").hidden = true;
     } else if (!SR) {
-      elStatus.textContent = "Transcrição automática indisponível neste navegador (use Chrome ou Edge). O áudio será gravado e você pode digitar a transcrição.";
+      elStatus.textContent = "Transcrição automática indisponível neste navegador (use Chrome ou Edge). O áudio será gravado e você pode escrever a transcrição.";
     } else {
       elStatus.textContent = "Quando estiver pronto, clique em Gravar. O navegador vai pedir acesso ao microfone.";
     }
+
+    prepararEscrita();
+    atualizarBotoesGravacao();
+    aplicarModo(cfg.modo);
+    if (!temGravacao) $("#escrita-status").textContent = "Este navegador não permite gravar áudio, então a explicação será por escrito.";
   }
 
   async function iniciarGravacao() {
@@ -303,10 +309,12 @@
       rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (err) {
       const negado = err && (err.name === "NotAllowedError" || err.name === "SecurityError");
-      elStatus.textContent = negado
-        ? "Acesso ao microfone negado. Libere a permissão no navegador ou digite sua explicação."
-        : "Nenhum microfone disponível. Você pode digitar sua explicação.";
-      mostrarEdicao();
+      const msg = negado
+        ? "Acesso ao microfone negado. Mudei para o modo Digitar; para falar, libere o microfone no navegador."
+        : "Nenhum microfone encontrado. Mudei para o modo Digitar.";
+      elStatus.textContent = msg;
+      aplicarModo("digitar");
+      $("#escrita-status").textContent = msg;
       return;
     }
 
@@ -462,24 +470,90 @@
     elTimerFala.classList.toggle("recording", g);
     if (g) elStatus.textContent = SR && !rec.srBloqueado ? "Gravando e transcrevendo…" : "Gravando…";
     if (p) elStatus.textContent = "Pausado.";
+    // Não deixa trocar de modo no meio de uma gravação
+    $("#modo-digitar").disabled = g || p;
+    $("#modo-falar").disabled = g || p || !temGravacao;
   }
 
   function mostrarEdicao() {
     $("#pos-gravacao").hidden = false;
-    $("#btn-gerar").hidden = false;
-    $("#btn-digitar").hidden = true;
+    atualizarBotaoGerar();
   }
 
   $("#btn-gravar").addEventListener("click", iniciarGravacao);
   $("#btn-pausar").addEventListener("click", pausarGravacao);
   $("#btn-parar").addEventListener("click", pararGravacao);
-  $("#btn-digitar").addEventListener("click", () => { mostrarEdicao(); $("#transcricao").focus(); });
+
+  /* ---------- 4b. Modo de explicação: falar ou digitar ---------- */
+  let modo = "falar";
+  let timerEscrita = null;
+  const elEscrita = $("#explicacao-escrita"), elTimerEscrita = $("#timer-escrita");
+
+  function atualizarBotaoGerar() {
+    $("#btn-gerar").hidden = modo === "digitar" ? false : $("#pos-gravacao").hidden;
+  }
+
+  function aplicarModo(m) {
+    modo = m === "digitar" || !temGravacao ? "digitar" : "falar";
+    const digitar = modo === "digitar";
+    $("#modo-falar").setAttribute("aria-checked", String(!digitar));
+    $("#modo-digitar").setAttribute("aria-checked", String(digitar));
+    $("#painel-falar").hidden = digitar;
+    $("#painel-digitar").hidden = !digitar;
+    $("#eyebrow-modo").textContent = digitar ? "Explique por escrito" : "Explique em voz alta";
+    atualizarBotaoGerar();
+  }
+
+  function escolherModo(m) {
+    if (rec.estado === "gravando" || rec.estado === "pausado") return;
+    aplicarModo(m);
+    if (cfg.modo !== modo) { cfg = { ...cfg, modo }; store.set("config", cfg); }
+    (modo === "digitar" ? elEscrita : $("#btn-gravar")).focus();
+  }
+  $("#modo-falar").addEventListener("click", () => escolherModo("falar"));
+  $("#modo-digitar").addEventListener("click", () => escolherModo("digitar"));
+
+  function contarPalavras(texto) {
+    const n = norm(texto);
+    return n ? n.split(" ").length : 0;
+  }
+
+  function prepararEscrita() {
+    if (timerEscrita) timerEscrita.pausar();
+    elEscrita.value = "";
+    $("#contador-palavras").textContent = "0 palavras";
+    $("#escrita-status").textContent = "";
+    elTimerEscrita.classList.remove("over");
+    elTimerEscrita.textContent = fmtTempo(cfg.escritaMin * 60000);
+    timerEscrita = criarTimer(cfg.escritaMin * 60, {
+      onTick(r) { elTimerEscrita.textContent = fmtTempo(r); elTimerEscrita.classList.toggle("over", r < 0); },
+      onFim() { bip(); $("#escrita-status").textContent = "Tempo esgotado. Termine a frase e gere o relatório."; },
+    });
+  }
+
+  // O timer de escrita começa no primeiro caractere digitado
+  elEscrita.addEventListener("input", () => {
+    if (timerEscrita && !timerEscrita.rodando && elEscrita.value.trim() && telaAtual === "gravacao") timerEscrita.iniciar();
+    const qtd = contarPalavras(elEscrita.value);
+    $("#contador-palavras").textContent = `${qtd} ${qtd === 1 ? "palavra" : "palavras"}`;
+  });
 
   $("#btn-gerar").addEventListener("click", () => {
     if (!sessao) return;
-    if (rec.estado === "gravando" || rec.estado === "pausado") pararGravacao();
-    const texto = $("#transcricao").value.trim();
-    if (!texto) { elStatus.textContent = "A transcrição está vazia. Grave ou digite sua explicação."; $("#transcricao").focus(); return; }
+    let texto;
+    if (modo === "digitar") {
+      texto = elEscrita.value.trim();
+      if (!texto) { $("#escrita-status").textContent = "Escreva sua explicação antes de gerar o relatório."; elEscrita.focus(); return; }
+      timerEscrita.pausar();
+      sessao.modo = "digitado";
+      sessao.falaSeg = timerEscrita.decorrido / 1000;
+      sessao.pausas = 0;
+    } else {
+      if (rec.estado === "gravando" || rec.estado === "pausado") pararGravacao();
+      texto = $("#transcricao").value.trim();
+      if (!texto) { elStatus.textContent = "A transcrição está vazia. Grave sua explicação ou corrija o texto."; $("#transcricao").focus(); return; }
+      sessao.modo = "falado";
+    }
     sessao.transcricao = texto;
     sessao.data = new Date().toISOString();
     sessao.relatorio = analisar(sessao);
@@ -545,8 +619,10 @@
       if (qtd) { preenchimento[PREENCHIMENTO_EXIBIR[f]] = qtd; totalPreench += qtd; resto = resto.replace(re, " §"); }
     }
 
+    const digitado = escrito(s);
     const minutos = s.falaSeg / 60;
-    const wpm = s.falaSeg >= 5 ? Math.round(palavras.length / minutos) : null;
+    // Palavras por minuto e pausas só fazem sentido na fala
+    const wpm = !digitado && s.falaSeg >= 5 ? Math.round(palavras.length / minutos) : null;
 
     const conceitos = termo.conceitos.map((c) => ({ nome: c.nome, ok: c.alts.some((a) => contem(a, n, set)) }));
     const cobertos = conceitos.filter((c) => c.ok).map((c) => c.nome);
@@ -556,11 +632,17 @@
     const termosUsados = GLOSSARIO.filter((g) => contem(g, n, set));
     if (contem(termo.termo, n, set) && !termosUsados.includes(termo.termo)) termosUsados.unshift(termo.termo);
 
-    // Nota de clareza estimada (0–10): cobertura pesa 6, fluidez 2, ritmo 2.
+    // Nota de clareza estimada (0–10).
+    // Fala: cobertura pesa 6, fluidez 2, ritmo 2. Escrita: cobertura pesa 8, fluidez 2 (não há ritmo).
     const taxa = palavras.length ? totalPreench / palavras.length : 1;
-    let nota = cobertura * 6;
-    nota += taxa < 0.02 ? 2 : taxa < 0.05 ? 1 : 0;
-    nota += wpm === null ? 1 : wpm >= 100 && wpm <= 170 ? 2 : wpm >= 80 && wpm <= 190 ? 1 : 0;
+    const fluidez = taxa < 0.02 ? 2 : taxa < 0.05 ? 1 : 0;
+    let nota;
+    if (digitado) {
+      nota = cobertura * 8 + fluidez;
+    } else {
+      nota = cobertura * 6 + fluidez;
+      nota += wpm === null ? 1 : wpm >= 100 && wpm <= 170 ? 2 : wpm >= 80 && wpm <= 190 ? 1 : 0;
+    }
     if (palavras.length < 40) nota = Math.min(nota, 4);
     nota = palavras.length ? Math.max(0, Math.min(10, Math.round(nota))) : 0;
 
@@ -568,7 +650,12 @@
     if (faltantes.length) sugestoes.push(`Inclua na próxima explicação: ${faltantes.join(", ")}.`);
     if (palavras.length < 60) sugestoes.push("A explicação ficou curta. Uma estrutura que ajuda: definição → exemplo → quando usar → armadilha comum.");
     const top = Object.entries(preenchimento).sort((a, b) => b[1] - a[1])[0];
-    if (top && taxa >= 0.03) sugestoes.push(`Reduza o “${top[0]}” (${top[1]}×). Trocar o vício por uma pausa curta soa mais seguro.`);
+    if (top && taxa >= 0.03) {
+      sugestoes.push(digitado
+        ? `Corte o “${top[0]}” (${top[1]}×): no texto ele só ocupa espaço.`
+        : `Reduza o “${top[0]}” (${top[1]}×). Trocar o vício por uma pausa curta soa mais seguro.`);
+    }
+    if (digitado && palavras.length >= 60) sugestoes.push("Bom treino! Para a entrevista, tente também a versão falada: escrever e falar exercitam habilidades diferentes.");
     if (wpm !== null && wpm > 170) sugestoes.push(`Ritmo rápido (${wpm} palavras/min). Desacelere nos pontos-chave.`);
     if (wpm !== null && wpm < 90 && palavras.length >= 20) sugestoes.push(`Ritmo lento (${wpm} palavras/min). Ensaiar a estrutura antes ajuda a fluir.`);
     if (s.pausas >= 5) sugestoes.push(`Foram ${s.pausas} pausas longas. Anotar 3 tópicos antes de gravar ajuda a não travar.`);
@@ -582,6 +669,8 @@
   }
 
   /* ---------- 5. Relatório ---------- */
+  function escrito(s) { return s.modo === "digitado"; }
+
   function lista(itens, classe, vazio) {
     if (!itens.length) return `<p class="empty">${vazio}</p>`;
     return `<ul class="tags">${itens.map((i) => `<li class="tag ${classe}">${esc(i)}</li>`).join("")}</ul>`;
@@ -601,16 +690,16 @@
       <span class="eyebrow">Relatório de estudo</span>
       <h1>${esc(t.termo)}</h1>
       <p class="meta">${esc(AREAS[t.area])} · ${NIVEIS[t.nivel]} · ${fmtData(s.data || new Date().toISOString())}<br>
-        Pesquisa: ${fmtDuracao(s.pesquisaSeg)} · Fala: ${fmtDuracao(s.falaSeg)}</p>
+        Pesquisa: ${fmtDuracao(s.pesquisaSeg)} · ${escrito(s) ? "Escrita" : "Fala"}: ${fmtDuracao(s.falaSeg)} · ${escrito(s) ? "⌨ por escrito" : "🎙 falado"}</p>
 
       <h2>Métricas</h2>
       <div class="metrics">
         <div class="metric"><b>${r.nota}/10</b><span>nota de clareza (estimada)</span></div>
         <div class="metric"><b>${Math.round(r.cobertura * 100)}%</b><span>conceitos cobertos</span></div>
-        <div class="metric"><b>${r.wpm ?? "—"}</b><span>palavras por minuto</span></div>
+        ${escrito(s) ? "" : `<div class="metric"><b>${r.wpm ?? "—"}</b><span>palavras por minuto</span></div>`}
         <div class="metric"><b>${r.totalPreench}</b><span>palavras de preenchimento</span></div>
-        <div class="metric"><b>${r.pausas}</b><span>pausas longas (&gt;1,2 s)</span></div>
-        <div class="metric"><b>${r.palavras}</b><span>palavras ditas</span></div>
+        ${escrito(s) ? "" : `<div class="metric"><b>${r.pausas}</b><span>pausas longas (&gt;1,2 s)</span></div>`}
+        <div class="metric"><b>${r.palavras}</b><span>${escrito(s) ? "palavras escritas" : "palavras ditas"}</span></div>
       </div>
       ${preench ? `<p class="note">Preenchimento: ${esc(preench)}</p>` : ""}
 
@@ -628,7 +717,7 @@
       <h2>Minhas anotações</h2>
       ${s.anotacoes ? `<blockquote>${esc(s.anotacoes)}</blockquote>` : `<p class="empty">Sem anotações.</p>`}
 
-      <h2>O que eu expliquei (transcrição)</h2>
+      <h2>O que eu expliquei (${escrito(s) ? "por escrito" : "transcrição"})</h2>
       <blockquote>${esc(s.transcricao)}</blockquote>
 
       <h2>Para estudar a seguir</h2>
@@ -654,18 +743,20 @@
     return `# Relatório de estudo — ${t.termo}
 
 **Área:** ${AREAS[t.area]} · **Nível:** ${NIVEIS[t.nivel]} · **Data:** ${fmtData(s.data || new Date().toISOString())}
-**Pesquisa:** ${fmtDuracao(s.pesquisaSeg)} · **Fala:** ${fmtDuracao(s.falaSeg)}
+**Pesquisa:** ${fmtDuracao(s.pesquisaSeg)} · **${escrito(s) ? "Escrita" : "Fala"}:** ${fmtDuracao(s.falaSeg)} · **Formato:** ${escrito(s) ? "por escrito" : "falado"}
 
 ## Minhas anotações
 ${s.anotacoes || "_Sem anotações._"}
 
-## O que eu expliquei (transcrição)
+## O que eu expliquei (${escrito(s) ? "por escrito" : "transcrição"})
 ${s.transcricao}
 
 ## Métricas
-- Palavras ditas: ${r.palavras}
+${escrito(s)
+    ? `- Palavras escritas: ${r.palavras}`
+    : `- Palavras ditas: ${r.palavras}
 - Palavras por minuto: ${r.wpm ?? "—"}
-- Pausas longas (>1,2 s): ${r.pausas}
+- Pausas longas (>1,2 s): ${r.pausas}`}
 - Palavras de preenchimento: ${r.totalPreench}${preench ? ` (${preench})` : ""}
 - Termos técnicos usados: ${ou(r.termosUsados, "nenhum detectado")}
 
@@ -685,11 +776,11 @@ ${t.relacionados.map((x) => `- ${x}`).join("\n")}
 
   function promptIA(s) {
     const t = s.termo;
-    return `Você é um avaliador técnico de TI. Avalie a explicação oral abaixo sobre o termo "${t.termo}" (área: ${AREAS[t.area]}, nível: ${NIVEIS[t.nivel]}).
+    return `Você é um avaliador técnico de TI. Avalie a explicação ${escrito(s) ? "escrita" : "oral"} abaixo sobre o termo "${t.termo}" (área: ${AREAS[t.area]}, nível: ${NIVEIS[t.nivel]}).
 
 Conceitos-chave esperados: ${t.conceitos.map((c) => c.nome).join("; ")}
 
-Transcrição (feita por reconhecimento de voz, pode conter erros em termos técnicos):
+${escrito(s) ? "Explicação escrita:" : "Transcrição (feita por reconhecimento de voz, pode conter erros em termos técnicos):"}
 """
 ${s.transcricao}
 """
@@ -762,6 +853,7 @@ Responda apenas com um JSON neste formato:
       },
       pesquisaSeg: num(h.pesquisaSeg, 0, 86400), falaSeg: num(h.falaSeg, 0, 86400), pausas: num(h.pausas, 0, 1e6),
       anotacoes: txt(h.anotacoes), transcricao: txt(h.transcricao),
+      modo: h.modo === "digitado" ? "digitado" : "falado",
       relatorio: {
         palavras: num(r.palavras, 0, 1e7), wpm: r.wpm == null ? null : Math.round(num(r.wpm, 0, 1e4)),
         pausas: num(r.pausas, 0, 1e6), preenchimento, totalPreench: num(r.totalPreench, 0, 1e7),
@@ -779,7 +871,7 @@ Responda apenas com um JSON neste formato:
     return {
       id: s.id, data: s.data, termoId: s.termo.id,
       termoSnapshot: { termo: s.termo.termo, area: s.termo.area, nivel: s.termo.nivel },
-      pesquisaSeg: s.pesquisaSeg, falaSeg: s.falaSeg, pausas: s.pausas,
+      pesquisaSeg: s.pesquisaSeg, falaSeg: s.falaSeg, pausas: s.pausas, modo: s.modo,
       anotacoes: s.anotacoes, transcricao: s.transcricao, relatorio: s.relatorio,
     };
   }
@@ -844,7 +936,7 @@ Responda apenas com um JSON neste formato:
         <li class="saved-item">
           <button class="open" data-abrir="${esc(h.id)}">
             <b>${esc(h.termoSnapshot.termo)}</b>
-            <span>${esc(AREAS[h.termoSnapshot.area] || "")} · ${fmtData(h.data)} · ${Math.round(h.relatorio.cobertura * 100)}% dos conceitos</span>
+            <span>${esc(AREAS[h.termoSnapshot.area] || "")} · ${fmtData(h.data)} · ${Math.round(h.relatorio.cobertura * 100)}% dos conceitos · ${h.modo === "digitado" ? "⌨ escrito" : "🎙 falado"}</span>
           </button>
           <span class="nota">${h.relatorio.nota}/10</span>
           <button class="del" data-apagar="${esc(h.id)}" aria-label="Apagar sessão ${esc(h.termoSnapshot.termo)}" title="Apagar">✕</button>
@@ -878,6 +970,8 @@ Responda apenas com um JSON neste formato:
     cfg = {
       pesquisaMin: Number(form.elements.pesquisaMin.value),
       falaMin: Number(form.elements.falaMin.value),
+      escritaMin: Number(form.elements.escritaMin.value),
+      modo: form.elements.modo.value === "digitar" ? "digitar" : "falar",
       idioma: form.elements.idioma.value,
       nivel: form.elements.nivel.value,
     };
