@@ -1,0 +1,45 @@
+/* Hub: página inicial que lista os Aprendendo (.Dev, .Design, ...) */
+
+.hub { min-height: 100vh; display: flex; flex-direction: column; }
+.hub .topbar { min-height: 58px; }
+.hub .brand { text-decoration: none; color: var(--text); font-size: 1rem; line-height: 24px; }
+.hub .brand span { font-family: inherit; padding: 0 5px; margin-left: 3px; }
+
+/* Selo de domínio de cada Aprendendo; .Dev usa o --accent padrão da marca */
+.brand .dominio-app { background: #290caa; color: #e9e8e3; }
+
+.hub-main {
+  flex: 1;
+  width: 100%; max-width: 852px;
+  display: flex; flex-direction: column; justify-content: center; gap: 40px;
+  padding: 32px 16px 64px;
+}
+
+.hub-intro { width: 100%; max-width: 688px; margin: 0 auto; }
+.hub-intro h1 { font-size: 1.75rem; line-height: 40px; letter-spacing: 0; }
+.hub-sub { margin: 10px 0 0; font-size: 1.25rem; line-height: 28px; font-weight: 600; }
+
+.hub-cards {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 50px;
+}
+
+.hub-card {
+  width: 240px;
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 31px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text); text-decoration: none;
+  line-height: 26px;
+  transition: border-color .15s, transform .15s;
+}
+a.hub-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+a.hub-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hub-card[aria-disabled="true"] { cursor: default; }
+
+@media (max-width: 560px) {
+  .hub-cards { gap: 16px; }
+  .hub-cards li, .hub-card { width: 100%; }
+}

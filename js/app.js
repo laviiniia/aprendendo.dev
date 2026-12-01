@@ -1,10 +1,19 @@
-/* Aprendendo.Dev — V1 (página única, sem dependências) */
+/* Aprendendo — V1 (página única, sem dependências). Serve a todas as trilhas (.Dev, .Design):
+   o que muda entre elas vem do banco de termos, em window.APRENDENDO_TRILHA. */
 (function () {
   "use strict";
 
   const AREAS = window.APRENDENDO_AREAS;
   const TERMOS = window.APRENDENDO_TERMOS;
   const NIVEIS = { iniciante: "Iniciante", intermediario: "Intermediário", avancado: "Avançado" };
+  const TRILHA = {
+    prefixo: "aprendendo:",               // chave do localStorage: cada trilha tem histórico próprio
+    avaliador: "um avaliador técnico de TI",
+    linksExtras: [],                      // [nome, url com {q}, áreas onde aparece (vazio = todas)]
+    padrao: {},                           // configurações iniciais da trilha (ex.: idioma da transcrição)
+    preenchimento: {},                    // palavras de preenchimento extras: forma normalizada → exibição
+    ...(window.APRENDENDO_TRILHA || {}),
+  };
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -12,15 +21,15 @@
   /* ---------- Armazenamento local (tudo protegido por try/catch) ---------- */
   const store = {
     get(k, d) {
-      try { const v = localStorage.getItem("aprendendo:" + k); return v ? JSON.parse(v) : d; } catch { return d; }
+      try { const v = localStorage.getItem(TRILHA.prefixo + k); return v ? JSON.parse(v) : d; } catch { return d; }
     },
     set(k, v) {
-      try { localStorage.setItem("aprendendo:" + k, JSON.stringify(v)); return true; } catch { return false; }
+      try { localStorage.setItem(TRILHA.prefixo + k, JSON.stringify(v)); return true; } catch { return false; }
     },
   };
 
   const PADRAO = { pesquisaMin: 10, falaMin: 1, escritaMin: 5, modo: "falar", idioma: "pt-BR", nivel: "todos" };
-  let cfg = { ...PADRAO, ...store.get("config", {}) };
+  let cfg = { ...PADRAO, ...TRILHA.padrao, ...store.get("config", {}) };
 
   /* ---------- Utilidades ---------- */
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
@@ -209,9 +218,9 @@
       ["Wikipédia", `https://pt.wikipedia.org/w/index.php?search=${q}`],
       ["YouTube", `https://www.youtube.com/results?search_query=${qArea}`],
     ];
-    if (["programacao", "frontend", "backend", "seguranca"].includes(termo.area)) {
-      links.splice(1, 0, ["MDN", `https://developer.mozilla.org/pt-BR/search?q=${q}`]);
-    }
+    TRILHA.linksExtras.forEach(([nome, url, areas]) => {
+      if (!areas || !areas.length || areas.includes(termo.area)) links.splice(1, 0, [nome, url.replace("{q}", q)]);
+    });
     return links;
   }
 
@@ -567,10 +576,11 @@
     "tipo assim": "tipo assim", "meio que": "meio que", "sei la": "sei lá", "na verdade": "na verdade",
     tipo: "tipo", ne: "né", entao: "então", ai: "aí", hum: "hum", hmm: "hmm", ahn: "ahn", eh: "éh",
     basicamente: "basicamente", sabe: "sabe", enfim: "enfim", beleza: "beleza",
+    ...TRILHA.preenchimento,
   };
   const PREENCHIMENTO = Object.keys(PREENCHIMENTO_EXIBIR)
     .sort((a, b) => b.split(" ").length - a.split(" ").length);
-  const STOP = new Set("a o e de da do das dos em no na nos nas um uma uns umas que para por com os as se ao aos ou sem como mais the of and to".split(" "));
+  const STOP = new Set("a o e de da do das dos em no na nos nas um uma uns umas que para por com os as se ao aos ou sem como mais the of and to an is are in on for with it this that be by at from".split(" "));
 
   function variantes(w) {
     const v = [w];
@@ -776,7 +786,7 @@ ${t.relacionados.map((x) => `- ${x}`).join("\n")}
 
   function promptIA(s) {
     const t = s.termo;
-    return `Você é um avaliador técnico de TI. Avalie a explicação ${escrito(s) ? "escrita" : "oral"} abaixo sobre o termo "${t.termo}" (área: ${AREAS[t.area]}, nível: ${NIVEIS[t.nivel]}).
+    return `Você é ${TRILHA.avaliador}. Avalie a explicação ${escrito(s) ? "escrita" : "oral"} abaixo sobre o termo "${t.termo}" (área: ${AREAS[t.area]}, nível: ${NIVEIS[t.nivel]}).
 
 Conceitos-chave esperados: ${t.conceitos.map((c) => c.nome).join("; ")}
 
@@ -848,7 +858,7 @@ Responda apenas com um JSON neste formato:
       termoId: txt(h.termoId),
       termoSnapshot: {
         termo: txt(h.termoSnapshot.termo),
-        area: Object.hasOwn(AREAS, h.termoSnapshot.area) ? h.termoSnapshot.area : "programacao",
+        area: Object.hasOwn(AREAS, h.termoSnapshot.area) ? h.termoSnapshot.area : Object.keys(AREAS)[0],
         nivel: Object.hasOwn(NIVEIS, h.termoSnapshot.nivel) ? h.termoSnapshot.nivel : "iniciante",
       },
       pesquisaSeg: num(h.pesquisaSeg, 0, 86400), falaSeg: num(h.falaSeg, 0, 86400), pausas: num(h.pausas, 0, 1e6),
@@ -923,10 +933,10 @@ Responda apenas com um JSON neste formato:
     const mNota = media(notas), mWpm = media(wpms), mCob = media(cob);
 
     $("#stats").innerHTML = `
-      <div class="metric"><b>${hist.length}</b><span>sessões</span></div>
-      <div class="metric"><b>${mNota == null ? "—" : mNota.toFixed(1)}</b><span>nota média</span></div>
-      <div class="metric"><b>${mCob == null ? "—" : Math.round(mCob * 100) + "%"}</b><span>cobertura média</span></div>
-      <div class="metric"><b>${mWpm == null ? "—" : Math.round(mWpm)}</b><span>palavras/min média</span></div>`;
+      <div class="metric"><b>${hist.length}</b><span>Palavras giradas</span></div>
+      <div class="metric"><b>${mNota == null ? "–" : mNota.toFixed(1)}</b><span>nota média</span></div>
+      <div class="metric"><b>${mCob == null ? "–" : Math.round(mCob * 100) + "%"}</b><span>cobertura média</span></div>
+      <div class="metric"><b>${mWpm == null ? "–" : Math.round(mWpm)}</b><span>palavras/min média</span></div>`;
 
     $("#evolucao").hidden = hist.length === 0;
     $("#sparkline").innerHTML = sparkline(notas.slice(0, 20).reverse());
@@ -941,7 +951,7 @@ Responda apenas com um JSON neste formato:
           <span class="nota">${h.relatorio.nota}/10</span>
           <button class="del" data-apagar="${esc(h.id)}" aria-label="Apagar sessão ${esc(h.termoSnapshot.termo)}" title="Apagar">✕</button>
         </li>`).join("")
-      : `<li class="muted">${todos.length ? "Nenhuma sessão nesta área." : "Nenhuma sessão salva ainda. Gire um termo para começar."}</li>`;
+      : `<li class="saved-empty">${todos.length ? "Nenhuma sessão nesta área." : "Nenhuma palavra foi girada ainda. Gire uma palavra, pesquise e escreva ou fale para salvar."}</li>`;
   }
 
   $("#lista-salvos").addEventListener("click", (e) => {

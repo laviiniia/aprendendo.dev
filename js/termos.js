@@ -246,6 +246,11 @@
     }
   }
 
+  window.APRENDENDO_TRILHA = {
+    prefixo: "aprendendo:",
+    avaliador: "um avaliador técnico de TI",
+    linksExtras: [["MDN", "https://developer.mozilla.org/pt-BR/search?q={q}", ["programacao", "frontend", "backend", "seguranca"]]],
+  };
   window.APRENDENDO_AREAS = AREAS;
   window.APRENDENDO_TERMOS = TERMOS;
 })();
